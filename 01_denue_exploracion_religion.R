@@ -675,8 +675,7 @@ clasificar_religion_tentativa <- function(df) {
                                              
                                              stringr::str_detect(razon_std, "LUZ DEL MUNDO|IGLESIA DE DIOS VIVO|HERMOSA PROVINCIA") ~ "Luz del Mundo",
                                              
-                                             stringr::str_detect(
-                                               nombre_std,
+                                             stringr::str_detect(razon_std,
                                                "PRESBITER|METODIST|BAUTIST|PENTECOST|ASAMBLEA DE DIOS|ASAMBLEAS DE DIOS|EVANGELICA|EVANGELICO|CRISTIANA|CRISTIANO|JESUCRISTO|CARISMAT|TEMPLO CRISTIANO|TEMPLO EVANGELICO|TEMPLO PENTECOST|MINISTERIO|CENTRO CRISTIANO|CASA DE ORACION"
                                              ) ~ "Protestante/Evangélica",
                                              
@@ -710,10 +709,106 @@ clasificar_religion_tentativa <- function(df) {
     dplyr::select(-dplyr::starts_with(".religion_por_"))
 }
 
+# Escapa texto para HTML simple
+escape_html <- function(x) {
+  x <- as.character(x)
+  x <- gsub("&", "&amp;", x, fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  x <- gsub(">", "&gt;", x, fixed = TRUE)
+  x <- gsub('"', "&quot;", x, fixed = TRUE)
+  x
+}
+
+# Convierte un data.frame a una tabla HTML básica
+tabla_a_html <- function(df, titulo = "Tabla de revisión") {
+  if (is.null(df)) df <- data.frame()
+  
+  encabezados <- paste0(
+    "<tr>",
+    paste(sprintf("<th>%s</th>", escape_html(names(df))), collapse = ""),
+    "</tr>"
+  )
+  
+  filas <- if (nrow(df) > 0) {
+    apply(df, 1, function(fila) {
+      paste0(
+        "<tr>",
+        paste(sprintf("<td>%s</td>", escape_html(fila)), collapse = ""),
+        "</tr>"
+      )
+    })
+  } else {
+    "<tr><td colspan='100%'><em>Sin registros para mostrar</em></td></tr>"
+  }
+  
+  paste0(
+    "<!DOCTYPE html>",
+    "<html><head><meta charset='UTF-8'>",
+    "<title>", escape_html(titulo), "</title>",
+    "<style>",
+    "body{font-family:Arial,Helvetica,sans-serif;margin:24px;}",
+    "h1{font-size:20px;margin-bottom:16px;}",
+    "table{border-collapse:collapse;width:100%;font-size:14px;}",
+    "th,td{border:1px solid #ccc;padding:8px;text-align:left;vertical-align:top;}",
+    "th{background:#f5f5f5;position:sticky;top:0;}",
+    "tr:nth-child(even){background:#fafafa;}",
+    "</style></head><body>",
+    "<h1>", escape_html(titulo), "</h1>",
+    "<table>",
+    encabezados,
+    paste(filas, collapse = "\n"),
+    "</table></body></html>"
+  )
+}
+
+# Abre una tabla en visor de RStudio si existe; si no, abre HTML en navegador
+abrir_tabla_diagnostico <- function(df, titulo, metodo = c("auto", "viewer", "browser")) {
+  metodo <- match.arg(metodo)
+  
+  if (!interactive()) {
+    return(invisible(FALSE))
+  }
+  
+  usar_viewer <- FALSE
+  
+  if (metodo == "viewer") {
+    usar_viewer <- TRUE
+  }
+  
+  if (metodo == "auto") {
+    usar_viewer <- requireNamespace("rstudioapi", quietly = TRUE) &&
+      isTRUE(tryCatch(rstudioapi::isAvailable(), error = function(e) FALSE))
+  }
+  
+  if (usar_viewer) {
+    ok <- tryCatch({
+      utils::View(df, title = titulo)
+      TRUE
+    }, error = function(e) FALSE)
+    
+    if (ok) {
+      return(invisible(TRUE))
+    }
+  }
+  
+  archivo_html <- tempfile(
+    pattern = paste0(gsub("[^A-Za-z0-9]+", "_", titulo), "_"),
+    fileext = ".html"
+  )
+  
+  writeLines(tabla_a_html(df, titulo = titulo), archivo_html, useBytes = TRUE)
+  utils::browseURL(archivo_html)
+  
+  invisible(TRUE)
+}
+
 diagnosticar_clasificacion_religion <- function(df,
                                                 n_muestra = 30,
                                                 confianza_minima = NULL,
-                                                abrir_ventanas = TRUE) {
+                                                abrir_ventanas = TRUE,
+                                                metodo_apertura = c("browser", "auto", "viewer")) {
+  
+  metodo_apertura <- match.arg(metodo_apertura)
   
   if (!all(c("religion_inferida", "fuente_clasificacion",
              "religion_inferida_confianza") %in% names(df))) {
@@ -765,18 +860,29 @@ diagnosticar_clasificacion_religion <- function(df,
                  muestra_revision = muestra_revision)
     
   if (abrir_ventanas && interactive()) {
-    utils::View(
+    abrir_tabla_diagnostico(
       distribucion_denominacion,
-      title = "Distribución por denominación inferida")
-    utils::View(
+      titulo = "Distribución por denominación inferida",
+      metodo = metodo_apertura
+    )
+    
+    abrir_tabla_diagnostico(
       distribucion_confianza,
-      title = "Distribución por nivel de confianza")
-    utils::View(
+      titulo = "Distribución por nivel de confianza",
+      metodo = metodo_apertura
+    )
+    
+    abrir_tabla_diagnostico(
       distribucion_fuente,
-      title = "Distribución por fuente de clasificación")
-    utils::View(
+      titulo = "Distribución por fuente de clasificación",
+      metodo = metodo_apertura
+    )
+    
+    abrir_tabla_diagnostico(
       muestra_revision,
-      title = "Muestra para revisión manual")
+      titulo = "Muestra para revisión manual",
+      metodo = metodo_apertura
+    )
   }
   
   invisible(salida)
@@ -1119,7 +1225,9 @@ ejecutar_denue_interactivo <- function() {
     diagnostico_religion <- diagnosticar_clasificacion_religion(denue_resultado,
                                                                 n_muestra = 30,
                                                                 confianza_minima = NULL,
-                                                                abrir_ventanas = TRUE)
+                                                                abrir_ventanas = TRUE,
+                                                                metodo_apertura = "browser")
+      
       
     resumen_calidad <- resumir_calidad_base(denue_resultado)
     
